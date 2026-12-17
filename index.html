@@ -27,12 +27,20 @@ button.pri{background:var(--j);color:#14172b}button.on{outline:3px solid var(--t
 [hidden]{display:none!important}
 .demo{position:sticky;bottom:0;background:#0f1224;border:2px solid var(--j);border-radius:14px;padding:8px;display:grid;gap:6px}
 .demo .row button{padding:8px 6px;font-size:.8rem}.demo p{font-size:.8rem}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes pop{50%{transform:scale(1.15)}}
+.rv{animation:rise .5s both}.rv:nth-of-type(2){animation-delay:.3s}
+.pp .tm b{display:inline-block;animation:pop .5s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.wins{display:grid;grid-template-columns:1fr 1fr;gap:8px}.draft{font-size:1.1rem;min-height:1.6em;word-break:break-word}
+.ty{color:var(--j);animation:blink 1s infinite}@keyframes blink{50%{opacity:.4}}.chip.ok{background:#1f5a3a}
 </style>
 </head>
 <body>
 <main id="app"></main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script>
 /* ============ 1) إعداد Firebase (Realtime Database) — عدّل القيم فقط ============ */
 const firebaseConfig={apiKey:"AIzaSyCzIN662fK_yOFz7QmYUekewWQ73d66A4s",authDomain:"same-thinking.firebaseapp.com",databaseURL:"https://same-thinking-default-rtdb.europe-west1.firebasedatabase.app",projectId:"same-thinking",storageBucket:"same-thinking.firebasestorage.app",messagingSenderId:"1056119252153",appId:"1:1056119252153:web:dc4a9eac10297116602768"};
@@ -42,10 +50,10 @@ let db=null;try{firebase.initializeApp(firebaseConfig);db=firebase.database()}ca
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=s=>String(s||'').replace(/[\u064B-\u0652\u0640]/g,'').trim().toLowerCase();
-const realUid=localStorage.uid||(localStorage.uid=Math.random().toString(36).slice(2,10));
+let realUid=localStorage.uid||(localStorage.uid=Math.random().toString(36).slice(2,10));
 let uid=realUid;
 const TN={A:'الفريق الأول',B:'الفريق الثاني',J:'الحكم','':'بلا فريق'};
-let room=null,ref=null,demo=false;
+let room=null,ref=null,demo=false,authReady=false;
 const isH=()=>demo||room.host===uid;
 
 /* ============ 3) سجل الألعاب: كل لعبة وحدة مستقلة بالواجهة: id, name, init, view(ctx), act(ctx,action,el) ============ */
@@ -53,14 +61,24 @@ const GAMES={};
 const reg=g=>GAMES[g.id]=g;
 
 /* ============ 4) طبقة الغرفة المشتركة (لا تعرف شيئًا عن منطق أي لعبة) ============ */
-const ctx=()=>({uid,me:room.players[uid]||{},players:room.players,isHost:isH(),state:room.gameState||{},
+const ctx=()=>({uid,me:room.players[uid]||{},players:room.players,isHost:isH(),
+  putSecret:o=>{if(demo){for(const k in o){seen[uid]=Date.now();put('sec/'+uid+'/'+k,o[k])}}else db.ref(`secrets/${localStorage.room}/${uid}`).update(o)},
+  getSecrets:()=>demo?Promise.resolve(room.sec||{}):db.ref(`secrets/${localStorage.room}`).get().then(x=>x.val()||{}),
+  clearSecrets:()=>demo?put('sec',null):db.ref(`secrets/${localStorage.room}`).remove(),state:room.gameState||{},
   patch:o=>ref.child('gameState').update(o),
-  finish:p=>ref.update({roundDone:true,result:p,'scores/A':(room.scores.A||0)+(p.A||0),'scores/B':(room.scores.B||0)+(p.B||0)})});
+  finish:(p,e)=>ref.update({roundDone:true,result:p,['log/'+room.round]:e||null,'scores/A':(room.scores.A||0)+(p.A||0),'scores/B':(room.scores.B||0)+(p.B||0)})});
 
-function enter(c){localStorage.room=c;ref=db.ref('rooms/'+c);ref.on('value',s=>{room=s.val();if(!room)return E.leave();render()})}
+function enter(c){localStorage.room=c;ref=db.ref('rooms/'+c);ref.on('value',s=>{room=s.val();if(!room)return E.leave();const m=room.players&&room.players[uid];if(m&&!m.on){const r=ref.child('players/'+uid+'/on');r.onDisconnect().set(false);r.set(true)}render()})}
 function begin(n){const cur=room.playlist[n-1];
   ref.update({status:'playing',round:n,current:cur,roundDone:null,result:null,gameState:GAMES[cur].init(room.players)})}
 
+let pc='',bf='',auto=0,rv=0,drafts={},seen={},dref=null;
+const getDrafts=()=>demo?(room.sec||{}):drafts;
+const cats=()=>['',...new Set(Object.values(room.bank||{}).map(x=>x.c))];
+const bankCard=()=>{const all=Object.entries(room.bank||{}),e=all.filter(([,x])=>(x.q+' '+x.c).includes(bf));
+  return `<section class="card"><h3>بنك الأسئلة (${all.length})</h3><input id="bs" placeholder="بحث" value="${esc(bf)}">
+<ul>${e.slice(0,30).map(([k,x])=>`<li class="blk N">${esc(x.q)} <span class="chip">${esc(x.c)}</span><div class="row"><button data-act="bedit" data-k="${k}">تعديل</button><button data-act="bdel" data-k="${k}">حذف</button></div></li>`).join('')}</ul>
+<input id="bq" placeholder="سؤال جديد"><input id="bc" placeholder="التصنيف (اختياري)"><button class="pri" data-act="badd">إضافة</button></section>`};
 /* وضع التجربة: غرفة محلية في الذاكرة بدون Firebase */
 function put(path,v){const k=path.split('/').filter(Boolean);let o=room;for(let i=0;i<k.length-1;i++)o=o[k[i]]??(o[k[i]]={});v===null?delete o[k[k.length-1]]:o[k[k.length-1]]=v;render()}
 const demoRef=base=>({child:p=>demoRef([...base,...p.split('/')]),set:v=>{put(base.join('/'),v);return Promise.resolve()},
@@ -69,13 +87,13 @@ const TS={A:'فريق 1',B:'فريق 2',J:'حكم'};
 const demoBar=()=>`<div class="demo"><p class="mut">وضع التجربة — أنت الآن: ${esc(room.players[uid].name)} (${TS[room.players[uid].team]})</p><div class="row">${Object.entries(room.players).map(([u,p])=>`<button class="${u===uid?'on':''}" data-act="role" data-u="${u}">${esc(p.name)}<br>${TS[p.team]}</button>`).join('')}</div><button data-act="leave">خروج من التجربة</button></div>`;
 
 const E={
-  create(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');const n=$('#nm').value.trim();if(!n)return alert('اكتب اسمك');localStorage.nm=n;
+  create(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');if(!authReady)return alert('فعّل تسجيل الدخول المجهول Anonymous في Firebase Authentication ثم حدّث الصفحة');const n=$('#nm').value.trim();if(!n)return alert('اكتب اسمك');localStorage.nm=n;
     const c=Math.random().toString(36).slice(2,6).toUpperCase(),g=Object.keys(GAMES)[0];
-    db.ref('rooms/'+c).set({host:uid,status:'lobby',round:0,scores:{A:0,B:0},playlist:[g,g,g],players:{[uid]:{name:n,team:''}}}).then(()=>enter(c))},
-  async join(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');const n=$('#nm').value.trim(),c=$('#cd').value.trim().toUpperCase();
+    db.ref('rooms/'+c).set({host:uid,status:'lobby',round:0,scores:{A:0,B:0},bank:defBank(),settings:{timer:0},playlist:[g,g,g],players:{[uid]:{name:n,team:''}}}).then(()=>enter(c))},
+  async join(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');if(!authReady)return alert('فعّل تسجيل الدخول المجهول Anonymous في Firebase Authentication ثم حدّث الصفحة');const n=$('#nm').value.trim(),c=$('#cd').value.trim().toUpperCase();
     if(!n||!c)return alert('اكتب اسمك وكود الغرفة');localStorage.nm=n;
     const s=await db.ref('rooms/'+c).get();if(!s.exists())return alert('الغرفة غير موجودة');
-    if(!(s.val().players||{})[uid])await db.ref(`rooms/${c}/players/${uid}`).set({name:n,team:''});enter(c)},
+    if(!(s.val().players||{})[uid])await db.ref(`rooms/${c}/players/${uid}`).update({name:n,team:''});enter(c)},
   team(b){ref.child('players/'+uid+'/team').set(b.dataset.t)},
   add(b){ref.child('playlist').set([...(room.playlist||[]),b.dataset.g])},
   clear(){ref.child('playlist').set([])},
@@ -85,9 +103,15 @@ const E={
   next(){room.round>=room.playlist.length?ref.update({status:'over'}):begin(room.round+1)},
   leave(){localStorage.removeItem('room');if(ref)ref.off();ref=room=null;demo=false;uid=realUid;render()},
   demo(){const g=Object.keys(GAMES)[0];demo=true;uid='d0';
-    room={host:'d0',status:'lobby',round:0,scores:{A:0,B:0},playlist:[g,g,g],players:{d0:{name:'الحكم',team:'J'},d1:{name:'أحمد',team:'A'},d2:{name:'سارة',team:'A'},d3:{name:'خالد',team:'B'},d4:{name:'نورة',team:'B'}}};
+    room={host:'d0',status:'lobby',round:0,scores:{A:0,B:0},bank:defBank(),settings:{timer:0},playlist:[g,g,g],players:{d0:{name:'الحكم',team:'J'},d1:{name:'أحمد',team:'A'},d2:{name:'سارة',team:'A'},d3:{name:'خالد',team:'B'},d4:{name:'نورة',team:'B'}}};
     ref=demoRef([]);render()},
-  role(b){const a=$('#ans');if(a)a.value='';uid=b.dataset.u;render()}
+  role(b){const a=$('#ans');if(a)a.value='';uid=b.dataset.u;render()},
+  timer(b){ref.child('settings/timer').set(+b.dataset.v)},
+  badd(){const q=$('#bq').value.trim(),c=$('#bc').value.trim()||'عام';if(q)ref.child('bank/b'+Date.now().toString(36)).set({q,c})},
+  bdel(b){ref.child('bank/'+b.dataset.k).set(null)},
+  bedit(b){const x=room.bank[b.dataset.k],v=prompt('عدّل السؤال',x.q);if(v&&v.trim())ref.child('bank/'+b.dataset.k+'/q').set(v.trim())},
+  redo(){const r=room.result||{};ref.update({'scores/A':room.scores.A-(r.A||0),'scores/B':room.scores.B-(r.B||0),['log/'+room.round]:null}).then(()=>begin(room.round))},
+  rematch(){ref.update({scores:{A:0,B:0},log:null}).then(()=>begin(1))}
 };
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;
@@ -101,53 +125,70 @@ const home=()=>`<section class="card"><h1>غرفة الألعاب</h1>
 
 function lobby(){const me=room.players[uid]||{},pl=room.playlist||[],link=location.origin+location.pathname+'?room='+localStorage.room;
   const grp=['A','B','J',''].map(k=>{const l=Object.values(room.players).filter(p=>p.team===k);
-    return l.length?`<div class="blk ${k||'N'}"><b>${TN[k]}</b>${l.map(p=>esc(p.name)).join('، ')}</div>`:''}).join('');
+    return l.length?`<div class="blk ${k||'N'}"><b>${TN[k]}</b>${l.map(p=>esc(p.name)+(p.on===false?' (غير متصل)':'')).join('، ')}</div>`:''}).join('');
   return `<section class="card"><p class="mut">كود الغرفة</p><div class="code">${demo?'تجربة':localStorage.room}</div>
 <input readonly ${demo?'hidden':''} value="${esc(link)}" onclick="this.select()"></section>
 <section class="card"><h3>اختر مكانك</h3><div class="row"${demo?' hidden':''}>${['A','B','J'].map(k=>`<button class="${me.team===k?'on':''}" data-act="team" data-t="${k}">${TN[k]}</button>`).join('')}</div>${grp}</section>
 <section class="card"><h3>الجولات (${pl.length})</h3><div>${pl.map(g=>`<span class="chip">${esc(GAMES[g]?.name||g)}</span> `).join('')||'<span class="mut">لا توجد جولات</span>'}</div>
 ${isH()?`<div class="row">${Object.values(GAMES).map(g=>`<button data-act="add" data-g="${g.id}">+ ${esc(g.name)}</button>`).join('')}<button data-act="clear">مسح</button></div>
-<button class="pri" data-act="start">ابدأ المباراة</button>`:'<p class="mut">بانتظار المضيف ليبدأ…</p>'}</section>`}
+<p class="mut">مؤقت الإجابة</p><div class="row">${[0,30,60].map(v=>`<button class="${((room.settings||{}).timer||0)===v?'on':''}" data-act="timer" data-v="${v}">${v?v+' ث':'بلا مؤقت'}</button>`).join('')}</div>
+<button class="pri" data-act="start">ابدأ المباراة</button>`:'<p class="mut">بانتظار المضيف ليبدأ…</p>'}</section>${isH()?bankCard():''}`}
 
 function play(){const g=GAMES[room.current],c=ctx(),s=room.scores||{};
-  const bar=`<header class="sb"><div class="tm a"><b>${s.A||0}</b><span>${TN.A}</span></div><div class="rd">الجولة ${room.round} من ${room.playlist.length}<br>${esc(g.name)}</div><div class="tm b"><b>${s.B||0}</b><span>${TN.B}</span></div></header>`;
+  const bar=`<header class="sb${room.roundDone?' pp':''}"><div class="tm a"><b>${s.A||0}</b><span>${TN.A}</span></div><div class="rd">الجولة ${room.round} من ${room.playlist.length}<br>${esc(g.name)}</div><div class="tm b"><b>${s.B||0}</b><span>${TN.B}</span></div></header>`;
   if(!room.roundDone)return bar+`<section class="card">${g.view(c)}</section>`;
   const r=room.result||{};
   return bar+`<section class="card"><h2>انتهت الجولة</h2><p>${TN.A}: +${r.A||0} &nbsp; ${TN.B}: +${r.B||0}</p>
-${c.isHost?`<button class="pri" data-act="next">${room.round>=room.playlist.length?'النتيجة النهائية':'الجولة التالية'}</button>`:'<p class="mut">بانتظار المضيف…</p>'}</section>`}
+${c.isHost?`<button class="pri" data-act="next">${room.round>=room.playlist.length?'النتيجة النهائية':'الجولة التالية'}</button>`:'<p class="mut">بانتظار المضيف…</p>'}${c.isHost||c.me.team==='J'?'<button data-act="redo">تراجع وإعادة الجولة</button>':''}</section>`}
 
-function over(){const s=room.scores,w=s.A===s.B?'تعادل':s.A>s.B?TN.A:TN.B;
-  return `<section class="card"><h1>${w==='تعادل'?'تعادل!':'الفائز: '+w}</h1><p>${TN.A} ${s.A} — ${s.B} ${TN.B}</p><button data-act="leave">خروج</button></section>`}
+function over(){const s=room.scores,L=Object.entries(room.log||{}).sort((x,y)=>x[0]-y[0]),w=s.A===s.B?'تعادل':s.A>s.B?TN.A:TN.B;
+  const wa=L.filter(([,x])=>x.r.A>x.r.B).length,wb=L.filter(([,x])=>x.r.B>x.r.A).length;
+  return `<section class="card"><h1>${w==='تعادل'?'تعادل!':'الفائز: '+w}</h1><p>${TN.A} ${s.A} — ${s.B} ${TN.B}</p>
+<p class="mut">جولات ${TN.A}: ${wa}، جولات ${TN.B}: ${wb}، تعادل: ${L.length-wa-wb}</p>
+${isH()?'<button class="pri" data-act="rematch">مباراة جديدة بنفس اللاعبين</button>':''}<button data-act="leave">خروج</button></section>
+<section class="card"><h3>سجل الجولات</h3><ul>${L.map(([k,x])=>`<li class="blk N"><b>${k}. ${esc(x.q)}</b><span class="mut">${x.m==='SAME'?'متطابقة':'مختلفة'}، ${TN.A} +${x.r.A}، ${TN.B} +${x.r.B}</span>${(x.ans||[]).map(a=>`<span>${esc(a)}</span>`).join('')}</li>`).join('')}</ul></section>`}
 
-function render(){const v=$('#ans'),val=v&&v.value,foc=document.activeElement===v;
+function render(){const keep=['ans','bs'].map(i=>{const e=$('#'+i);return e&&[i,e.value,document.activeElement===e]}).filter(Boolean);
   $('#app').innerHTML=(!room?home():room.status==='lobby'?lobby():room.status==='over'?over():play())+(demo&&room?demoBar():'');
-  const n=$('#ans');if(n&&val){n.value=val;if(foc)n.focus()}}
+  keep.forEach(([i,v,f])=>{const e=$('#'+i);if(e&&v){e.value=v;if(f)e.focus()}});syncDrafts()}
 
 /* ============ 6) اللعبة الأولى كوحدة: تحدي الفريقين ============ */
-const QS=['اذكر فاكهة صيفية','اذكر دولة عربية','اذكر لونًا','اذكر حيوانًا من الغابة','اذكر مهنة','اذكر وجبة سريعة'];
+const QS=[['اذكر فاكهة صيفية','طعام'],['اذكر دولة عربية','جغرافيا'],['اذكر لونًا','عام'],['اذكر حيوانًا من الغابة','عام'],['اذكر مهنة','عام'],['اذكر وجبة سريعة','طعام']];
+const defBank=()=>Object.fromEntries(QS.map((x,i)=>['q'+i,{q:x[0],c:x[1]}]));
 reg({id:'teams',name:'تحدي الفريقين',
   init:()=>({phase:'pick'}),
   view(c){const s=c.state,t=c.me.team,J=t==='J';
-    if(s.phase==='pick')return J?`<h2>اختر نوع التحدي</h2><button class="pri" data-act="g:start" data-m="SAME">إجابات متطابقة</button><button class="pri" data-act="g:start" data-m="DIFFERENT">إجابات مختلفة</button>`:'<p class="mut">الحكم يختار نوع التحدي…</p>';
-    const head=`<p class="mut">${s.mode==='SAME'?'اتفقوا على نفس الإجابة':'أجيبوا بإجابات مختلفة'}</p><h2>${esc(s.q)}</h2>`;
-    if(s.phase==='answer'){const sec=s.secret||{},ps=Object.entries(c.players).filter(([,p])=>p.team==='A'||p.team==='B');
-      if(J)return head+`<ul>${ps.map(([u,p])=>`<li class="blk ${p.team}">${esc(p.name)} <span class="mut">${sec[u]!=null?'أجاب ✓':'ينتظر…'}</span></li>`).join('')}</ul><button class="pri" data-act="g:reveal">كشف الإجابات</button>`;
+    if(s.phase==='pick')return J?`<h2>اختر التصنيف ونوع التحدي</h2><div class="row">${cats().map(k=>`<button class="${k===pc?'on':''}" data-act="g:cat" data-c="${esc(k)}">${esc(k||'الكل')}</button>`).join('')}</div><button class="pri" data-act="g:start" data-m="SAME">إجابات متطابقة</button><button class="pri" data-act="g:start" data-m="DIFFERENT">إجابات مختلفة</button>`:'<p class="mut">الحكم يختار نوع التحدي…</p>';
+    const head=`<p class="mut">${s.mode==='SAME'?'اتفقوا على نفس الإجابة':'أجيبوا بإجابات مختلفة'}</p><h2>${esc(s.q)}</h2>${s.phase==='answer'&&s.endsAt?`<p class="mut" id="tm" data-end="${s.endsAt}"></p>`:''}`;
+    if(s.phase==='answer'){const sec=s.answered||{},ps=Object.entries(c.players).filter(([,p])=>p.team==='A'||p.team==='B');
+      if(J)return head+`<div class="wins">${ps.map(([u,p])=>{const D=getDrafts()[u]||{},live=Date.now()-(seen[u]||0)<2500;return `<div class="blk ${p.team}"><b>${esc(p.name)} <span class="ty" data-u="${u}">${live?'✎ يكتب…':''}</span></b><span class="draft">${D.d?esc(D.d):'<i class="mut">لم يكتب بعد</i>'}</span>${D.f!=null?`<span class="chip ok">✓ أكّد: ${esc(D.f)}</span>`:'<span class="mut">لم يؤكد بعد</span>'}</div>`}).join('')}</div><button class="pri" data-act="g:reveal">كشف الإجابات</button>`;
       if(t==='A'||t==='B')return head+(sec[c.uid]!=null?'<p>تم إرسال إجابتك سرًا ✓</p>':'<input id="ans" placeholder="إجابتك"><button class="pri" data-act="g:send">إرسال سري</button>');
       return head}
     const blk=k=>{const l=Object.entries(c.players).filter(([,p])=>p.team===k).map(([u,p])=>({n:p.name,a:(s.answers||{})[u]||'—'}));
       const same=l.length>1&&norm(l[0].a)===norm(l[1].a),ok=l.length<2?null:s.mode==='SAME'?same:!same;
-      return `<div class="blk ${k}"><b>${TN[k]} ${ok===null?'':ok?'✓ يحقق التحدي':'✗ لا يحققه'}</b>${l.map(x=>`<span>${esc(x.n)}: <b>${esc(x.a)}</b></span>`).join('')}</div>`};
+      return `<div class="blk rv ${k}"><b>${TN[k]} ${ok===null?'':ok?'✓ يحقق التحدي':'✗ لا يحققه'}</b>${l.map(x=>`<span>${esc(x.n)}: <b>${esc(x.a)}</b></span>`).join('')}</div>`};
     return head+blk('A')+blk('B')+(J?`<div class="row"><button class="pri" data-act="g:award" data-a="1" data-b="0">نقطة للأول</button><button class="pri" data-act="g:award" data-a="0" data-b="1">نقطة للثاني</button><button class="pri" data-act="g:award" data-a="1" data-b="1">للاثنين</button><button data-act="g:award" data-a="0" data-b="0">لا نقاط</button></div>`:'<p class="mut">الحكم يعتمد النتيجة…</p>')},
   act(c,a,el){const J=c.me.team==='J';
-    if(a==='send'){const v=$('#ans').value.trim();if(v)c.patch({['secret/'+c.uid]:v})}
+    if(a==='send'){const v=$('#ans').value.trim();if(v){c.putSecret({d:v,f:v});c.patch({['answered/'+c.uid]:true})}}
+    else if(a==='cat'){pc=el.dataset.c;render()}
     else if(!J)return;
-    else if(a==='start')c.patch({phase:'answer',mode:el.dataset.m,q:QS[Math.floor(Math.random()*QS.length)]});
-    else if(a==='reveal')c.patch({phase:'reveal',answers:c.state.secret||{}});
-    else if(a==='award')c.finish({A:+el.dataset.a,B:+el.dataset.b})}
+    else if(a==='start'){const L=Object.values(room.bank||{}).filter(x=>!pc||x.c===pc);if(!L.length)return alert('لا توجد أسئلة في هذا التصنيف');auto=0;rv=0;const tm=(room.settings||{}).timer;c.patch({phase:'answer',mode:el.dataset.m,q:L[Math.floor(Math.random()*L.length)].q,endsAt:tm?Date.now()+tm*1000:null})}
+    else if(a==='reveal'){if(rv||c.state.phase!=='answer')return;rv=1;c.getSecrets().then(x=>{const a={};for(const u in x)if(x[u].f!=null)a[u]=x[u].f;c.patch({phase:'reveal',answers:a});c.clearSecrets()})}
+    else if(a==='award'){const r={A:+el.dataset.a,B:+el.dataset.b};c.finish(r,{q:c.state.q,m:c.state.mode,r,ans:Object.entries(c.state.answers||{}).map(([u,x])=>(c.players[u]||{}).name+': '+x)})}}
 });
 
+document.addEventListener('input',e=>{if(e.target.id==='bs'){bf=e.target.value;render()}});
+setInterval(()=>{const e=$('#tm');if(!e||!room)return;const r=Math.max(0,Math.ceil((+e.dataset.end-Date.now())/1000));e.textContent='⏱ '+r+' ثانية';
+  if(!r&&!auto&&(room.players[uid]||{}).team==='J'&&(room.gameState||{}).phase==='answer'){auto=1;GAMES[room.current].act(ctx(),'reveal')}},500);
+function syncDrafts(){const want=!demo&&db&&room&&room.status==='playing'&&(room.players[uid]||{}).team==='J'&&(room.gameState||{}).phase==='answer';
+  if(want&&!dref){dref=db.ref('secrets/'+localStorage.room);dref.on('value',x=>{const n=x.val()||{};for(const u in n)if((n[u]||{}).d!==(drafts[u]||{}).d)seen[u]=Date.now();drafts=n;render()})}
+  else if(!want&&dref){dref.off();dref=null;drafts={}}}
+let dt;document.addEventListener('input',e=>{if(e.target.id!=='ans'||!room)return;clearTimeout(dt);const v=e.target.value;dt=setTimeout(()=>ctx().putSecret({d:v}),120)});
+setInterval(()=>document.querySelectorAll('.ty').forEach(e=>{e.textContent=Date.now()-(seen[e.dataset.u]||0)<2500?'✎ يكتب…':''}),400);
 /* ============ 7) تشغيل ============ */
-if(db&&localStorage.room)enter(localStorage.room);else render();
+const boot=()=>{if(db&&authReady&&localStorage.room)enter(localStorage.room);else render()};
+render();
+if(db)firebase.auth().signInAnonymously().then(u=>{realUid=u.user.uid;uid=realUid;authReady=true;boot()}).catch(e=>{console.warn('Auth',e.code)})
 </script>
 </body>
 </html>
