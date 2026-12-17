@@ -24,6 +24,9 @@ button.pri{background:var(--j);color:#14172b}button.on{outline:3px solid var(--t
 .blk.A{border-color:var(--a)}.blk.B{border-color:var(--b)}.blk.J{border-color:var(--j)}.blk.N{border-color:#555a80}
 .chip{background:#2e3560;border-radius:99px;padding:4px 12px;display:inline-block}
 .code{font-size:2.4rem;font-weight:900;letter-spacing:.2em;text-align:center}
+[hidden]{display:none!important}
+.demo{position:sticky;bottom:0;background:#0f1224;border:2px solid var(--j);border-radius:14px;padding:8px;display:grid;gap:6px}
+.demo .row button{padding:8px 6px;font-size:.8rem}.demo p{font-size:.8rem}
 </style>
 </head>
 <body>
@@ -33,23 +36,24 @@ button.pri{background:var(--j);color:#14172b}button.on{outline:3px solid var(--t
 <script>
 /* ============ 1) إعداد Firebase (Realtime Database) — عدّل القيم فقط ============ */
 const firebaseConfig={apiKey:"AIzaSyCzIN662fK_yOFz7QmYUekewWQ73d66A4s",authDomain:"same-thinking.firebaseapp.com",databaseURL:"https://same-thinking-default-rtdb.europe-west1.firebasedatabase.app",projectId:"same-thinking",storageBucket:"same-thinking.firebasestorage.app",messagingSenderId:"1056119252153",appId:"1:1056119252153:web:dc4a9eac10297116602768"};
-firebase.initializeApp(firebaseConfig);
-const db=firebase.database();
+let db=null;try{firebase.initializeApp(firebaseConfig);db=firebase.database()}catch(e){console.warn('Firebase غير متاح',e)}
 
 /* ============ 2) أدوات عامة ============ */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=s=>String(s||'').replace(/[\u064B-\u0652\u0640]/g,'').trim().toLowerCase();
-const uid=localStorage.uid||(localStorage.uid=Math.random().toString(36).slice(2,10));
+const realUid=localStorage.uid||(localStorage.uid=Math.random().toString(36).slice(2,10));
+let uid=realUid;
 const TN={A:'الفريق الأول',B:'الفريق الثاني',J:'الحكم','':'بلا فريق'};
-let room=null,ref=null;
+let room=null,ref=null,demo=false;
+const isH=()=>demo||room.host===uid;
 
 /* ============ 3) سجل الألعاب: كل لعبة وحدة مستقلة بالواجهة: id, name, init, view(ctx), act(ctx,action,el) ============ */
 const GAMES={};
 const reg=g=>GAMES[g.id]=g;
 
 /* ============ 4) طبقة الغرفة المشتركة (لا تعرف شيئًا عن منطق أي لعبة) ============ */
-const ctx=()=>({uid,me:room.players[uid]||{},players:room.players,isHost:room.host===uid,state:room.gameState||{},
+const ctx=()=>({uid,me:room.players[uid]||{},players:room.players,isHost:isH(),state:room.gameState||{},
   patch:o=>ref.child('gameState').update(o),
   finish:p=>ref.update({roundDone:true,result:p,'scores/A':(room.scores.A||0)+(p.A||0),'scores/B':(room.scores.B||0)+(p.B||0)})});
 
@@ -57,11 +61,18 @@ function enter(c){localStorage.room=c;ref=db.ref('rooms/'+c);ref.on('value',s=>{
 function begin(n){const cur=room.playlist[n-1];
   ref.update({status:'playing',round:n,current:cur,roundDone:null,result:null,gameState:GAMES[cur].init(room.players)})}
 
+/* وضع التجربة: غرفة محلية في الذاكرة بدون Firebase */
+function put(path,v){const k=path.split('/').filter(Boolean);let o=room;for(let i=0;i<k.length-1;i++)o=o[k[i]]??(o[k[i]]={});v===null?delete o[k[k.length-1]]:o[k[k.length-1]]=v;render()}
+const demoRef=base=>({child:p=>demoRef([...base,...p.split('/')]),set:v=>{put(base.join('/'),v);return Promise.resolve()},
+  update:o=>{for(const k in o)put([...base,k].join('/'),o[k]);return Promise.resolve()},off(){}});
+const TS={A:'فريق 1',B:'فريق 2',J:'حكم'};
+const demoBar=()=>`<div class="demo"><p class="mut">وضع التجربة — أنت الآن: ${esc(room.players[uid].name)} (${TS[room.players[uid].team]})</p><div class="row">${Object.entries(room.players).map(([u,p])=>`<button class="${u===uid?'on':''}" data-act="role" data-u="${u}">${esc(p.name)}<br>${TS[p.team]}</button>`).join('')}</div><button data-act="leave">خروج من التجربة</button></div>`;
+
 const E={
-  create(){const n=$('#nm').value.trim();if(!n)return alert('اكتب اسمك');localStorage.nm=n;
+  create(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');const n=$('#nm').value.trim();if(!n)return alert('اكتب اسمك');localStorage.nm=n;
     const c=Math.random().toString(36).slice(2,6).toUpperCase(),g=Object.keys(GAMES)[0];
     db.ref('rooms/'+c).set({host:uid,status:'lobby',round:0,scores:{A:0,B:0},playlist:[g,g,g],players:{[uid]:{name:n,team:''}}}).then(()=>enter(c))},
-  async join(){const n=$('#nm').value.trim(),c=$('#cd').value.trim().toUpperCase();
+  async join(){if(!db)return alert('تعذّر تحميل Firebase: افتح الموقع من رابط GitHub Pages');const n=$('#nm').value.trim(),c=$('#cd').value.trim().toUpperCase();
     if(!n||!c)return alert('اكتب اسمك وكود الغرفة');localStorage.nm=n;
     const s=await db.ref('rooms/'+c).get();if(!s.exists())return alert('الغرفة غير موجودة');
     if(!(s.val().players||{})[uid])await db.ref(`rooms/${c}/players/${uid}`).set({name:n,team:''});enter(c)},
@@ -72,7 +83,11 @@ const E={
     if(!(room.playlist||[]).length)return alert('أضف لعبة واحدة على الأقل');
     if(!t('J')||!t('A')||!t('B'))return alert('تحتاج حكمًا ولاعبًا واحدًا على الأقل في كل فريق');begin(1)},
   next(){room.round>=room.playlist.length?ref.update({status:'over'}):begin(room.round+1)},
-  leave(){localStorage.removeItem('room');if(ref)ref.off();ref=room=null;render()}
+  leave(){localStorage.removeItem('room');if(ref)ref.off();ref=room=null;demo=false;uid=realUid;render()},
+  demo(){const g=Object.keys(GAMES)[0];demo=true;uid='d0';
+    room={host:'d0',status:'lobby',round:0,scores:{A:0,B:0},playlist:[g,g,g],players:{d0:{name:'الحكم',team:'J'},d1:{name:'أحمد',team:'A'},d2:{name:'سارة',team:'A'},d3:{name:'خالد',team:'B'},d4:{name:'نورة',team:'B'}}};
+    ref=demoRef([]);render()},
+  role(b){const a=$('#ans');if(a)a.value='';uid=b.dataset.u;render()}
 };
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;
@@ -81,17 +96,17 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
 /* ============ 5) الشاشات ============ */
 const home=()=>`<section class="card"><h1>غرفة الألعاب</h1>
 <input id="nm" placeholder="اسمك" value="${esc(localStorage.nm||'')}">
-<button class="pri" data-act="create">إنشاء غرفة</button>
+<div class="row"><button class="pri" data-act="create">إنشاء غرفة</button><button data-act="demo" style="flex:0 0 auto">تجربة</button></div>
 <div class="row"><input id="cd" placeholder="كود الغرفة" maxlength="4" value="${esc(new URLSearchParams(location.search).get('room')||'')}"><button data-act="join">انضمام</button></div></section>`;
 
 function lobby(){const me=room.players[uid]||{},pl=room.playlist||[],link=location.origin+location.pathname+'?room='+localStorage.room;
   const grp=['A','B','J',''].map(k=>{const l=Object.values(room.players).filter(p=>p.team===k);
     return l.length?`<div class="blk ${k||'N'}"><b>${TN[k]}</b>${l.map(p=>esc(p.name)).join('، ')}</div>`:''}).join('');
-  return `<section class="card"><p class="mut">كود الغرفة</p><div class="code">${localStorage.room}</div>
-<input readonly value="${esc(link)}" onclick="this.select()"></section>
-<section class="card"><h3>اختر مكانك</h3><div class="row">${['A','B','J'].map(k=>`<button class="${me.team===k?'on':''}" data-act="team" data-t="${k}">${TN[k]}</button>`).join('')}</div>${grp}</section>
+  return `<section class="card"><p class="mut">كود الغرفة</p><div class="code">${demo?'تجربة':localStorage.room}</div>
+<input readonly ${demo?'hidden':''} value="${esc(link)}" onclick="this.select()"></section>
+<section class="card"><h3>اختر مكانك</h3><div class="row"${demo?' hidden':''}>${['A','B','J'].map(k=>`<button class="${me.team===k?'on':''}" data-act="team" data-t="${k}">${TN[k]}</button>`).join('')}</div>${grp}</section>
 <section class="card"><h3>الجولات (${pl.length})</h3><div>${pl.map(g=>`<span class="chip">${esc(GAMES[g]?.name||g)}</span> `).join('')||'<span class="mut">لا توجد جولات</span>'}</div>
-${room.host===uid?`<div class="row">${Object.values(GAMES).map(g=>`<button data-act="add" data-g="${g.id}">+ ${esc(g.name)}</button>`).join('')}<button data-act="clear">مسح</button></div>
+${isH()?`<div class="row">${Object.values(GAMES).map(g=>`<button data-act="add" data-g="${g.id}">+ ${esc(g.name)}</button>`).join('')}<button data-act="clear">مسح</button></div>
 <button class="pri" data-act="start">ابدأ المباراة</button>`:'<p class="mut">بانتظار المضيف ليبدأ…</p>'}</section>`}
 
 function play(){const g=GAMES[room.current],c=ctx(),s=room.scores||{};
@@ -105,7 +120,7 @@ function over(){const s=room.scores,w=s.A===s.B?'تعادل':s.A>s.B?TN.A:TN.B;
   return `<section class="card"><h1>${w==='تعادل'?'تعادل!':'الفائز: '+w}</h1><p>${TN.A} ${s.A} — ${s.B} ${TN.B}</p><button data-act="leave">خروج</button></section>`}
 
 function render(){const v=$('#ans'),val=v&&v.value,foc=document.activeElement===v;
-  $('#app').innerHTML=!room?home():room.status==='lobby'?lobby():room.status==='over'?over():play();
+  $('#app').innerHTML=(!room?home():room.status==='lobby'?lobby():room.status==='over'?over():play())+(demo&&room?demoBar():'');
   const n=$('#ans');if(n&&val){n.value=val;if(foc)n.focus()}}
 
 /* ============ 6) اللعبة الأولى كوحدة: تحدي الفريقين ============ */
@@ -132,7 +147,7 @@ reg({id:'teams',name:'تحدي الفريقين',
 });
 
 /* ============ 7) تشغيل ============ */
-if(localStorage.room)enter(localStorage.room);else render();
+if(db&&localStorage.room)enter(localStorage.room);else render();
 </script>
 </body>
 </html>
