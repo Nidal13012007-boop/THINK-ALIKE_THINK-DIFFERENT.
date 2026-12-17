@@ -80,9 +80,9 @@ const bankCard=()=>{const all=Object.entries(room.bank||{}),e=all.filter(([,x])=
 <ul>${e.slice(0,30).map(([k,x])=>`<li class="blk N">${esc(x.q)} <span class="chip">${esc(x.c)}</span><div class="row"><button data-act="bedit" data-k="${k}">تعديل</button><button data-act="bdel" data-k="${k}">حذف</button></div></li>`).join('')}</ul>
 <input id="bq" placeholder="سؤال جديد"><input id="bc" placeholder="التصنيف (اختياري)"><button class="pri" data-act="badd">إضافة</button></section>`};
 /* وضع التجربة: غرفة محلية في الذاكرة بدون Firebase */
-function put(path,v){const k=path.split('/').filter(Boolean);let o=room;for(let i=0;i<k.length-1;i++)o=o[k[i]]??(o[k[i]]={});v===null?delete o[k[k.length-1]]:o[k[k.length-1]]=v;render()}
+function put(path,v,q){const k=path.split('/').filter(Boolean);let o=room;for(let i=0;i<k.length-1;i++)o=o[k[i]]??(o[k[i]]={});v===null?delete o[k[k.length-1]]:o[k[k.length-1]]=v;if(!q)render()}
 const demoRef=base=>({child:p=>demoRef([...base,...p.split('/')]),set:v=>{put(base.join('/'),v);return Promise.resolve()},
-  update:o=>{for(const k in o)put([...base,k].join('/'),o[k]);return Promise.resolve()},off(){}});
+  update:o=>{for(const k in o)put([...base,k].join('/'),o[k],true);render();return Promise.resolve()},off(){}});
 const TS={A:'فريق 1',B:'فريق 2',J:'حكم'};
 const demoBar=()=>`<div class="demo"><p class="mut">وضع التجربة — أنت الآن: ${esc(room.players[uid].name)} (${TS[room.players[uid].team]})</p><div class="row">${Object.entries(room.players).map(([u,p])=>`<button class="${u===uid?'on':''}" data-act="role" data-u="${u}">${esc(p.name)}<br>${TS[p.team]}</button>`).join('')}</div><button data-act="leave">خروج من التجربة</button></div>`;
 
@@ -162,7 +162,7 @@ reg({id:'teams',name:'تحدي الفريقين',
     const head=`<p class="mut">${s.mode==='SAME'?'اتفقوا على نفس الإجابة':'أجيبوا بإجابات مختلفة'}</p><h2>${esc(s.q)}</h2>${s.phase==='answer'&&s.endsAt?`<p class="mut" id="tm" data-end="${s.endsAt}"></p>`:''}`;
     if(s.phase==='answer'){const sec=s.answered||{},ps=Object.entries(c.players).filter(([,p])=>p.team==='A'||p.team==='B');
       if(J)return head+`<div class="wins">${ps.map(([u,p])=>{const D=getDrafts()[u]||{},live=Date.now()-(seen[u]||0)<2500;return `<div class="blk ${p.team}"><b>${esc(p.name)} <span class="ty" data-u="${u}">${live?'✎ يكتب…':''}</span></b><span class="draft">${D.d?esc(D.d):'<i class="mut">لم يكتب بعد</i>'}</span>${D.f!=null?`<span class="chip ok">✓ أكّد: ${esc(D.f)}</span>`:'<span class="mut">لم يؤكد بعد</span>'}</div>`}).join('')}</div><button class="pri" data-act="g:reveal">كشف الإجابات</button>`;
-      if(t==='A'||t==='B')return head+(sec[c.uid]!=null?'<p>تم إرسال إجابتك سرًا ✓</p>':'<input id="ans" placeholder="إجابتك"><button class="pri" data-act="g:send">إرسال سري</button>');
+      if(t==='A'||t==='B')return head+(sec[c.uid]!=null?'<p>تم إرسال إجابتك سرًا ✓</p>':'<input id="ans" placeholder="إجابتك" value="'+esc((getDrafts()[c.uid]||{}).d||'')+'"><button class="pri" data-act="g:send">إرسال سري</button>');
       return head}
     const blk=k=>{const l=Object.entries(c.players).filter(([,p])=>p.team===k).map(([u,p])=>({n:p.name,a:(s.answers||{})[u]||'—'}));
       const same=l.length>1&&norm(l[0].a)===norm(l[1].a),ok=l.length<2?null:s.mode==='SAME'?same:!same;
