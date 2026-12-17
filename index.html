@@ -62,7 +62,7 @@ const reg=g=>GAMES[g.id]=g;
 
 /* ============ 4) طبقة الغرفة المشتركة (لا تعرف شيئًا عن منطق أي لعبة) ============ */
 const ctx=()=>({uid,me:room.players[uid]||{},players:room.players,isHost:isH(),
-  putSecret:o=>{if(demo){for(const k in o){seen[uid]=Date.now();put('sec/'+uid+'/'+k,o[k])}}else db.ref(`secrets/${localStorage.room}/${uid}`).update(o)},
+  putSecret:o=>{if(demo){for(const k in o){seen[uid]=Date.now();put('sec/'+uid+'/'+k,o[k],!('f' in o))}}else db.ref(`secrets/${localStorage.room}/${uid}`).update(o)},
   getSecrets:()=>demo?Promise.resolve(room.sec||{}):db.ref(`secrets/${localStorage.room}`).get().then(x=>x.val()||{}),
   clearSecrets:()=>demo?put('sec',null):db.ref(`secrets/${localStorage.room}`).remove(),state:room.gameState||{},
   patch:o=>ref.child('gameState').update(o),
@@ -77,7 +77,7 @@ const getDrafts=()=>demo?(room.sec||{}):drafts;
 const cats=()=>['',...new Set(Object.values(room.bank||{}).map(x=>x.c))];
 const bankCard=()=>{const all=Object.entries(room.bank||{}),e=all.filter(([,x])=>(x.q+' '+x.c).includes(bf));
   return `<section class="card"><h3>بنك الأسئلة (${all.length})</h3><input id="bs" placeholder="بحث" value="${esc(bf)}">
-<ul>${e.slice(0,30).map(([k,x])=>`<li class="blk N">${esc(x.q)} <span class="chip">${esc(x.c)}</span><div class="row"><button data-act="bedit" data-k="${k}">تعديل</button><button data-act="bdel" data-k="${k}">حذف</button></div></li>`).join('')}</ul>
+<ul id="bl">${e.slice(0,100).map(([k,x])=>`<li class="blk N">${esc(x.q)} <span class="chip">${esc(x.c)}</span><div class="row"><button data-act="bedit" data-k="${k}">تعديل</button><button data-act="bdel" data-k="${k}">حذف</button></div></li>`).join('')}</ul>
 <input id="bq" placeholder="سؤال جديد"><input id="bc" placeholder="التصنيف (اختياري)"><button class="pri" data-act="badd">إضافة</button></section>`};
 /* وضع التجربة: غرفة محلية في الذاكرة بدون Firebase */
 function put(path,v,q){const k=path.split('/').filter(Boolean);let o=room;for(let i=0;i<k.length-1;i++)o=o[k[i]]??(o[k[i]]={});v===null?delete o[k[k.length-1]]:o[k[k.length-1]]=v;if(!q)render()}
@@ -148,9 +148,9 @@ function over(){const s=room.scores,L=Object.entries(room.log||{}).sort((x,y)=>x
 ${isH()?'<button class="pri" data-act="rematch">مباراة جديدة بنفس اللاعبين</button>':''}<button data-act="leave">خروج</button></section>
 <section class="card"><h3>سجل الجولات</h3><ul>${L.map(([k,x])=>`<li class="blk N"><b>${k}. ${esc(x.q)}</b><span class="mut">${x.m==='SAME'?'متطابقة':'مختلفة'}، ${TN.A} +${x.r.A}، ${TN.B} +${x.r.B}</span>${(x.ans||[]).map(a=>`<span>${esc(a)}</span>`).join('')}</li>`).join('')}</ul></section>`}
 
-function render(){const keep=['ans','bs'].map(i=>{const e=$('#'+i);return e&&[i,e.value,document.activeElement===e]}).filter(Boolean);
+function render(){const ae=document.activeElement;if(ae&&['ans','bq','bc'].includes(ae.id)&&room&&!room.roundDone&&(room.status==='lobby'||(room.gameState||{}).phase==='answer'))return;const keep=['ans','bs'].map(i=>{const e=$('#'+i);return e&&[i,e.value,document.activeElement===e,e.selectionStart,e.selectionEnd]}).filter(Boolean);
   $('#app').innerHTML=(!room?home():room.status==='lobby'?lobby():room.status==='over'?over():play())+(demo&&room?demoBar():'');
-  keep.forEach(([i,v,f])=>{const e=$('#'+i);if(e&&v){e.value=v;if(f)e.focus()}});syncDrafts()}
+  keep.forEach(([i,v,f,a,z])=>{const e=$('#'+i);if(e&&v){e.value=v;if(f){e.focus();e.setSelectionRange(a,z)}}});syncDrafts()}
 
 /* ============ 6) اللعبة الأولى كوحدة: تحدي الفريقين ============ */
 const QS=[['اذكر فاكهة صيفية','طعام'],['اذكر دولة عربية','جغرافيا'],['اذكر لونًا','عام'],['اذكر حيوانًا من الغابة','عام'],['اذكر مهنة','عام'],['اذكر وجبة سريعة','طعام']];
@@ -177,7 +177,7 @@ reg({id:'teams',name:'تحدي الفريقين',
     else if(a==='award'){const r={A:+el.dataset.a,B:+el.dataset.b};c.finish(r,{q:c.state.q,m:c.state.mode,r,ans:Object.entries(c.state.answers||{}).map(([u,x])=>(c.players[u]||{}).name+': '+x)})}}
 });
 
-document.addEventListener('input',e=>{if(e.target.id==='bs'){bf=e.target.value;render()}});
+document.addEventListener('input',e=>{if(e.target.id==='bs'){bf=e.target.value;document.querySelectorAll('#bl li').forEach(li=>li.hidden=!li.textContent.includes(bf))}});
 setInterval(()=>{const e=$('#tm');if(!e||!room)return;const r=Math.max(0,Math.ceil((+e.dataset.end-Date.now())/1000));e.textContent='⏱ '+r+' ثانية';
   if(!r&&!auto&&(room.players[uid]||{}).team==='J'&&(room.gameState||{}).phase==='answer'){auto=1;GAMES[room.current].act(ctx(),'reveal')}},500);
 function syncDrafts(){const want=!demo&&db&&room&&room.status==='playing'&&(room.players[uid]||{}).team==='J'&&(room.gameState||{}).phase==='answer';
